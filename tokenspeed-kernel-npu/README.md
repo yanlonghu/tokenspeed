@@ -246,7 +246,8 @@ for Ascend's packed int16 scales.
 
 Install the [DeepSelect revision used by DeepInfer](https://github.com/deepseek-ai/DeepSelect/tree/e90f113014a2b8ad49082ecc4829c4511b1e9c13) alongside DeepGEMM-Ascend.
 The V4.1 indexer reads the owner's page-planar MXFP4 field directly (64 rows,
-68 bytes per row). Full selection uses paged MQA logits. Reindex normalizes
+68 bytes per row). Pack, scatter, gather and unpack use the shared page-planar
+codec through Ascend Triton. Full selection uses paged MQA logits. Reindex normalizes
 candidate IDs into an increasing per-query schedule and scores eight rows per
 candidate. Missing pages, duplicate blocks and rows beyond the causal length
 are excluded. DeepSelect picks logical row IDs and candidate blocks. The

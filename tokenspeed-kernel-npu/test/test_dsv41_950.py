@@ -111,7 +111,13 @@ def test_paged_selection(monkeypatch, native):
     args = (q, w, cache, pt, lens)
     scorer = index.index_topk
     if native:
-        from tokenspeed_kernel.ops.attention.dsv41 import cache_scatter, index_topk
+        from tokenspeed_kernel.ops.attention.dsv41 import (
+            cache_gather,
+            cache_pack,
+            cache_scatter,
+            cache_unpack,
+            index_topk,
+        )
 
         key = torch.zeros((2, 128), dtype=torch.bfloat16, device=device)
         key[:, 0] = 6
@@ -119,6 +125,15 @@ def test_paged_selection(monkeypatch, native):
             key, cache, torch.tensor([2 * 64 + 3, -1], device=device), "index"
         )
         assert cache.flatten(1)[2, 3 * 64].item() == 7
+        read = cache_gather(
+            cache, torch.tensor([2 * 64 + 3, -1], device=device), "index", None
+        )
+        torch.testing.assert_close(read[0], key[0], rtol=0, atol=0)
+        assert read[1].count_nonzero().item() == 0
+        packed_key = cache_pack(key, "index", None)
+        torch.testing.assert_close(
+            cache_unpack(packed_key, "index", None), key, rtol=0, atol=0
+        )
         scorer = index_topk
     rows, n, blocks, b = scorer(*args, None, 1, 2, 8, 2, 256, None, None, None)
     assert rows.tolist() == [[3], [-1]] and n.tolist() == [1, 0]

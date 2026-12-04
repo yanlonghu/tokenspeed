@@ -397,6 +397,14 @@ def _output(out, shape, dtype, device):
     return out
 
 
+def _codec_device(data, tensors):
+    if data.device.type == "npu":
+        if any(t is not None and t.device != data.device for t in tensors):
+            raise ValueError("All cache codec operands must share an Ascend device")
+    else:
+        _same_device(data, tensors)
+
+
 def _pack(rows, cache, slots, cache_format):
     dim, group, values, _, quantized = _layout(cache_format)
     if (
@@ -405,13 +413,7 @@ def _pack(rows, cache, slots, cache_format):
         or rows.dtype not in (torch.bfloat16, torch.float32)
     ):
         raise ValueError(f"rows must be BF16/FP32 [rows, {dim}]")
-    if rows.device.type == "npu":
-        if cache.device != rows.device or (
-            slots is not None and slots.device != rows.device
-        ):
-            raise ValueError("Rows, cache and slots must share an Ascend device")
-    else:
-        _same_device(rows, (cache, slots))
+    _codec_device(rows, (cache, slots))
     if slots is not None:
         _integers(slots, (rows.shape[0],), "slots")
     if rows.shape[0]:
@@ -438,7 +440,7 @@ def _pack(rows, cache, slots, cache_format):
 
 def _gather(cache, slots, cache_format, out):
     dim, group, values, _, quantized = _layout(cache_format)
-    _same_device(cache, (slots, out))
+    _codec_device(cache, (slots, out))
     shape = (*slots.shape, dim) if slots is not None else (cache.shape[0], dim)
     dtype = torch.bfloat16 if out is None else out.dtype
     if dtype not in (torch.bfloat16, torch.float32):

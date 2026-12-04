@@ -81,17 +81,21 @@ if current_platform().is_npu and "950" in current_platform().device_name:
         priority=Priority.SPECIALIZED,
     )(rope_weights)
 
-    @register_kernel(
-        "attention",
-        "dsv41_cache_scatter",
-        name="ascend_dsv41_cache_scatter",
-        solution="triton",
-        capability=cap,
-        signatures=format_signatures("x", "dense", {torch.bfloat16, torch.float32}),
-        priority=Priority.PORTABLE,
-    )
-    def ascend_cache_scatter(rows, cache, slots, cache_format):
-        # The shared page-planar codec is compiled by the Ascend Triton backend.
-        from tokenspeed_kernel.ops.attention.dsv41.triton import cache_scatter
+    from tokenspeed_kernel.ops.attention.dsv41 import triton as codecs
 
-        return cache_scatter(rows, cache, slots, cache_format)
+    # The Ascend Triton backend compiles the shared page-planar byte codecs.
+    for impl, dtypes in (
+        (codecs.cache_scatter, {torch.bfloat16, torch.float32}),
+        (codecs.cache_pack, {torch.bfloat16, torch.float32}),
+        (codecs.cache_gather, {torch.uint8}),
+        (codecs.cache_unpack, {torch.uint8}),
+    ):
+        register_kernel(
+            "attention",
+            f"dsv41_{impl.__name__}",
+            name=f"ascend_dsv41_{impl.__name__}",
+            solution="triton",
+            capability=cap,
+            signatures=format_signatures("x", "dense", dtypes),
+            priority=Priority.PORTABLE,
+        )(impl)
