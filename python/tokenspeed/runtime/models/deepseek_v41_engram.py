@@ -1229,7 +1229,12 @@ class RowShardedEngramEmbedding(nn.Module):
     def _gather_bf16_rows(self, indices: torch.Tensor) -> torch.Tensor:
         """Read codes and scales together so each packed row needs one gather."""
         # The gather kernel reads flattened IDs at unit stride.
-        rows = host_gather.uint8_row_gather(self.packed, indices.contiguous(), None)
+        if indices.device.type == "npu" and self.packed.device.type == "cpu":
+            rows = host_gather.uint8_row_gather(
+                self.packed, indices.cpu().contiguous(), None
+            ).to(indices.device)
+        else:
+            rows = host_gather.uint8_row_gather(self.packed, indices.contiguous(), None)
         return _dequant_fp8_e8m0(
             rows[..., : self.embedding_dim], rows[..., self.embedding_dim :]
         )

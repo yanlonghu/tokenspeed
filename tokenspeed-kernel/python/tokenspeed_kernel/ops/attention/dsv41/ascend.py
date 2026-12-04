@@ -26,6 +26,7 @@ from tokenspeed_kernel.registry import Priority, register_kernel
 from tokenspeed_kernel.signature import format_signatures
 
 if current_platform().is_npu and "950" in current_platform().device_name:
+    from tokenspeed_kernel_npu.ops.dsv41_attention import selected_attention
     from tokenspeed_kernel_npu.ops.dsv41_index import index_topk, rope_weights
 
     def _index_available():
@@ -55,6 +56,15 @@ if current_platform().is_npu and "950" in current_platform().device_name:
 
     cap = CapabilityRequirement(vendors=frozenset({"ascend"}))
     signature = format_signatures("x", "dense", {torch.bfloat16})
+    register_kernel(
+        "attention",
+        "dsv41_selected_attention",
+        name="ascend_dsv41_selected_attention",
+        solution="flashmla",
+        capability=cap,
+        signatures=signature,
+        priority=Priority.SPECIALIZED,
+    )(selected_attention)
     register_kernel(
         "attention",
         "dsv41_index_topk",

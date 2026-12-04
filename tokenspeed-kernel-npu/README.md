@@ -276,3 +276,50 @@ python -m pytest -q tokenspeed-kernel-npu/test/test_dsv41_950.py \
 The hardware cases exercise paged Full/Reindex selection and both expert
 formats. End-to-end accuracy, graph replay and multi-rank throughput still
 require the model checkpoint and a 950DT deployment.
+
+### 950DT selected attention and serving benchmarks
+
+DeepSelect's logical history rows pass through the request page table and
+causal mask. Prefill combines their workspace indices with the sliding-window
+indices for one BF16 sparse FlashMLA call. Decode gathers the selected SWA
+(MXFP8) and history (FP4) records, interleaves each token's payload and scales,
+and remaps the two sets of slots for joint FlashMLA softmax. This eager path
+copies selected bytes per tile. Host Engram lookup transfers the requested
+rows from CPU memory. Both costs are included in serving measurements.
+
+On each node use the same checkout, checkpoint, compatible CANN/TorchNPU
+environment and Ascend builds of DeepGEMM, DeepSelect and FlashMLA. For
+FlashMLA use the [revision pinned by DeepInfer](https://github.com/deepseek-ai/FlashMLA/tree/bfba1fdfafc28fd9eb9b8e91319033976339940c).
+Build it inside the worker environment from the initialized DeepInfer submodule:
+
+```bash
+(cd "$DEEPINFER_DIR/vendor/FlashMLA" && FLASH_MLA_BUILD_TARGET_PLATFORM=ASCEND python3 -m pip install --no-build-isolation --no-deps .)
+python3 -m pytest -q tokenspeed-kernel-npu/test/test_dsv41_attention.py tokenspeed-kernel-npu/test/test_dsv41_950.py
+```
+
+From the TokenSpeed repository root, launch one command per node:
+
+```bash
+export MODEL_PATH=/models/DeepSeek-V4.1-Flash-1017
+run=test/long_context_benchmark/tokenspeed/dsv41_950dt/run.sh
+# Single 8-NPU node, attention TP8, EP8.
+"$run" prefill
+# On each of eight nodes, set this node's unique rank (0 through 7).
+NODE_RANK=0 MASTER_ADDR=10.0.0.10 "$run" decode
+```
+
+Decode uses eight local NPUs per node, attention TP1, DP64 and EP64. Use a
+reachable node-zero address and allow inter-node HCCL and TokenSpeed traffic.
+Append `--dry-run` to inspect the commands without loading weights. The leader
+waits for readiness, warms up the service and writes `results.jsonl` under
+`RESULTS_DIR` (default `./results-950dt`). Each node writes a server log.
+Allow sufficient host memory and local mmap space for the Engram tables.
+
+Prefill measures one uncached prompt at each length (2K to 32K) with one
+output token. Decode submits concurrent independent 128K prompts with 128
+output tokens at concurrency 8 through 256. Adjust `PREFILL_LENGTHS`,
+`DECODE_CONTEXT`, `DECODE_TOKENS` and `CONCURRENCIES` for a smaller run.
+Mean TTFT and TPOT use the first and last nonempty streamed text chunks.
+Input/output token rates use total HTTP workload wall time, including prefill
+on the decode deployment. These eager serving measurements cover the full
+request and have different timing boundaries from DeepInfer's phase microbenchmarks.

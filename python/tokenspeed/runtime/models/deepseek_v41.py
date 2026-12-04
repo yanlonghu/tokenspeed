@@ -296,7 +296,9 @@ class _ReferenceFp8LinearMethod(Fp8LinearMethod):
         # every shape. So load the codes straight into a BF16 weight and fold
         # the power-of-two scales in once -- both exact in BF16 -- and run the
         # BF16 GEMM. Costs the FP8 weight size again.
-        self.load_as_bf16 = current_platform().is_hopper
+        platform = current_platform()
+        self.load_as_bf16 = platform.is_hopper
+        self.ascend_950 = platform.is_npu and "950" in platform.device_name
 
     def create_weights(
         self,
@@ -381,6 +383,11 @@ class _ReferenceFp8LinearMethod(Fp8LinearMethod):
         buffer costs ``N * K / 32`` bytes. Refreshes in place like the base
         method, so captured graphs keep reading one address.
         """
+        if self.ascend_950:
+            # Ascend DeepGEMM reads two group-32 exponents per int16 in
+            # column-major order. Refresh the prepared copy after weight updates.
+            self.ascend_weight_scales = self._ascend_scales(layer.weight_scale_inv)
+            return
         super().prepare_weight_scales(layer)
         if (
             not self.block_quant
@@ -398,7 +405,44 @@ class _ReferenceFp8LinearMethod(Fp8LinearMethod):
             raise ValueError("DeepGEMM projection weight scales changed layout")
         cached.copy_(prepared)
 
+    @staticmethod
+    def _ascend_scales(scales):
+        words = scales.contiguous().view(torch.int16)
+        # DeepGEMM expects stride(0) == 1 even for a single decode token.
+        return words.new_empty((words.size(1), words.size(0))).T.copy_(words)
+
+    def _ascend_projection(self, layer, x, bias, scales, output_dtype, out=None):
+        import deep_gemm
+
+        shape = (*x.shape[:-1], layer.weight.size(0))
+        if out is None:
+            out = torch.empty(
+                shape, dtype=output_dtype or torch.bfloat16, device=x.device
+            )
+        if out.dtype != torch.bfloat16 or out.shape != shape or not out.is_contiguous():
+            raise ValueError(
+                "Ascend V4.1 projection requires a contiguous BF16 destination"
+            )
+        if x.numel():
+            data = x.reshape(-1, x.shape[-1])
+            if scales is None:
+                data, scales = v41_quantize_fp8(data)
+            sf = self._ascend_scales(scales.reshape(data.size(0), -1))
+            deep_gemm.fp8_gemm_nt(
+                (data.contiguous(), sf),
+                (layer.weight, self.ascend_weight_scales),
+                out.view(data.size(0), -1),
+                recipe=(1, 1, 32),
+            )
+            if bias is not None:
+                out.add_(bias)
+        return out
+
     def apply_into(self, layer, x, bias, block_scale, output_dtype, out):
+        if self.ascend_950:
+            return self._ascend_projection(
+                layer, x, bias, block_scale, output_dtype, out
+            )
         # Only row-parallel layers preallocate their output, and none of them
         # takes the packed scales, which DeepGEMM's projection writes itself.
         if block_scale is not None and block_scale.dtype == torch.int32:
@@ -413,6 +457,8 @@ class _ReferenceFp8LinearMethod(Fp8LinearMethod):
         block_scale: torch.Tensor | None = None,
         output_dtype: torch.dtype | None = None,
     ) -> torch.Tensor:
+        if self.ascend_950:
+            return self._ascend_projection(layer, x, bias, block_scale, output_dtype)
         if block_scale is not None:
             # x holds E4M3 codes with group-32 UE8M0 scales, shared by every
             # projection of one quantized activation. The scales name their own
@@ -664,6 +710,16 @@ class DeepseekV41RotaryEmbedding(nn.Module):
         self, x: torch.Tensor, positions: torch.Tensor, inverse: bool
     ) -> torch.Tensor:
         """Rotate only x's trailing RoPE dimensions at absolute token positions."""
+        if x.device.type == "npu":
+            self._prepare_cache(x.device)
+            table = self.inverse_cos_sin_cache if inverse else self.cos_sin_cache
+            angles = table[positions.clamp_min(0).long()].view(
+                positions.numel(), *([1] * (x.ndim - 2)), self.dim
+            )
+            cos, sin = angles.chunk(2, -1)
+            even, odd = x[..., -self.dim :].float().unflatten(-1, (-1, 2)).unbind(-1)
+            rotated = torch.stack((even * cos - odd * sin, even * sin + odd * cos), -1)
+            return torch.cat((x[..., : -self.dim], rotated.flatten(-2).to(x.dtype)), -1)
         if not x.is_cuda:
             angles = positions.clamp_min(0).float().unsqueeze(-1) * self.inv_freq
             freqs = torch.polar(torch.ones_like(angles), angles)

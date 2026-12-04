@@ -1594,9 +1594,13 @@ def decode_rows(
         lengths[:actual_bs].copy_(seq_lens[:actual_bs].clamp_min(width))
         if query_start_loc is None:
             positions.view(bs, width).copy_(
-                lengths.to(torch.int64)[:, None] - width + torch.arange(width)
+                lengths.to(torch.int64)[:, None]
+                - width
+                + torch.arange(width, device=positions.device)
             )
-            requests.view(bs, width).copy_(torch.arange(bs)[:, None])
+            requests.view(bs, width).copy_(
+                torch.arange(bs, device=positions.device)[:, None]
+            )
             for tensor in (positions, requests):
                 tensor[: num_extends * width].fill_(-1)
                 tensor[actual_bs * width :].fill_(-1)
@@ -1616,7 +1620,11 @@ def decode_rows(
             requests.fill_(-1)
             for row in range(actual_bs):
                 begin, end = int(query_start_loc[row]), int(query_start_loc[row + 1])
-                positions[begin:end] = lengths[row] - width + torch.arange(end - begin)
+                positions[begin:end] = (
+                    lengths[row]
+                    - width
+                    + torch.arange(end - begin, device=positions.device)
+                )
                 requests[begin:end] = row
             lengths[:actual_bs] += counts[:actual_bs].to(lengths.dtype) - width
         pool_rows.fill_(-1)
@@ -1660,7 +1668,9 @@ def decode_window(
             bounded_group_slots,
         )
 
-        wanted = (positions - 127).clamp_min(0)[:, None] + torch.arange(128)
+        wanted = (positions - 127).clamp_min(0)[:, None] + torch.arange(
+            128, device=positions.device
+        )
         wanted.masked_fill_(wanted > positions[:, None], -1)
         slots = bounded_group_slots(
             wanted, requests[:, None].expand_as(wanted), swa_table, 64, 1, 1, swa_pages
@@ -1819,7 +1829,9 @@ def compressor_metadata(
             & (positions[:-1] == pair_positions[1:])
         )
         previous[1:].copy_(
-            torch.arange(max(positions.numel() - 1, 0)).masked_fill(~in_batch, -1)
+            torch.arange(
+                max(positions.numel() - 1, 0), device=positions.device
+            ).masked_fill(~in_batch, -1)
         )
         read_slots.copy_(
             bounded_group_slots(pair_positions, pair_requests, table, 2, 1, 1, pages)
