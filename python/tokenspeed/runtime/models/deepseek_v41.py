@@ -928,7 +928,7 @@ def _warmup_mega_mhc(layers: list[DeepseekV41DecoderLayer], max_tokens: int) -> 
             # buffer allocation and count sweep.
             probe = _alloc_mega_mhc_warmup_inputs(warm_counts[0], hidden, dev)
             fp8_ok, bf16_ok = _try_warmup_mega_mhc_step(
-                module, probe, run_fp8=True, run_bf16=True
+                module, probe, run_fp8=dev.type != "npu", run_bf16=True
             )
             if not fp8_ok and not bf16_ok:
                 logger.debug(
@@ -4437,8 +4437,13 @@ class DeepseekV41ForCausalLM(BaseCausalLM):
             module
             for module in self.modules()
             if isinstance(module, DeepseekV41DecoderLayer)
-            and module.hc_attn_fn.is_cuda
-            and module.hc_ffn_fn.is_cuda
+            and (
+                (module.hc_attn_fn.is_cuda and module.hc_ffn_fn.is_cuda)
+                or (
+                    module.hc_attn_fn.device.type == "npu"
+                    and module.hc_ffn_fn.device.type == "npu"
+                )
+            )
         ]
         if layers:
             if max_tokens is None:

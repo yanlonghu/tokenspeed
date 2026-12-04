@@ -224,3 +224,25 @@ greedy/speculative verification and scratch allocation. Install the matching
 `flash_ops` package; the adapter uses its registered operators directly.
 Scratch tensors remain caller-owned across NPU Graph replay. Caller-supplied
 coins and the existing sampling arithmetic are preserved.
+
+## DeepSeek V4.1 on Ascend 950DT
+
+V4.1 uses the common decoder layer, checkpoint loader, FlatKV cache groups
+and scheduler. At an attention or FFN boundary the previous sublayer returns
+its output and mixing coefficients. After any pending collective, the consumer
+can fuse the residual update, input RMSNorm and next coefficients. It consumes
+the **previous** pre-mix for the input and returns the **next** pre-mix to
+the model. Engram interventions and row narrowing remain owned by the model.
+
+The BF16 boundary and the expert router can use the optional
+[DeepGEMM-Ascend build used by DeepInfer](https://github.com/deepseek-ai/DeepGEMM-Ascend/tree/fd5d22d85e17d6b47bab5587a53cde4a7c3c7cf7).
+Build it with its matching CANN and TorchNPU environment. The shifted mHC
+kernel requires the dav-3510 architecture and 32 available AI cores. The
+model probes the BF16 kernel during post-load warmup. An ineligible boundary
+uses the existing model operations. FP8 projection fusion needs a consumer
+for Ascend's packed int16 scales. The sparse FlatKV index scorer and the
+checkpoint's block-scaled expert execution also need NPU coverage before
+an end-to-end run can establish model correctness and speed.
+
+On a 950DT worker with that build installed, run
+`pytest tokenspeed-kernel-npu/test/test_mhc.py tokenspeed-kernel/test/npu/ops/test_mega_gate.py`.

@@ -815,13 +815,16 @@ def try_mhc_shifted_post_pre_norm(
     Returns:
         New BF16 residual [T,4,H], BF16 normalized input [T,H], and FP32 next
         pre/post/comb [T,4], [T,4], [T,4,4]; or None for unsupported inputs.
-        The input uses ``pre``, not the newly generated pre-mix. All tensors
-        must be contiguous and colocated on an SM100-family GPU, with H a
-        positive multiple of 1024 and 0<T<=2**20. Inputs are never mutated.
-        Before CUDA graph capture, warm up on the capture stream to initialize
-        MegaMHC's split barriers.
+        The input uses ``pre``, not the newly generated pre-mix. Ascend 950 uses the BF16
+        shifted kernel when DeepGEMM exposes 32 AI cores. On SM100-family GPUs,
+        warm up the capture stream before CUDA graph capture.
     """
-    from tokenspeed_kernel.ops.residual.deep_gemm import mega_mhc_eligible
+    if x.device.type == "npu":
+        from tokenspeed_kernel.ops.residual.ascend import (
+            supports_shifted_mhc as mega_mhc_eligible,
+        )
+    else:
+        from tokenspeed_kernel.ops.residual.deep_gemm import mega_mhc_eligible
 
     if not mega_mhc_eligible(
         x, residual, pre, post, comb, weight, scale, base, sinkhorn_iters, norm_weight
