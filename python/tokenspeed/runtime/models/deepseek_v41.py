@@ -214,6 +214,7 @@ from tokenspeed.runtime.multimodal.inputs import (
 )
 from tokenspeed.runtime.utils import add_prefix
 from tokenspeed.runtime.utils.cuda_stream import StreamFork
+from tokenspeed.runtime.utils.device_stream import is_current_stream_capturing
 from tokenspeed.runtime.utils.env import global_server_args_dict
 
 logger = logging.getLogger(__name__)
@@ -640,7 +641,7 @@ class DeepseekV41RotaryEmbedding(nn.Module):
 
     def _prepare_cache(self, device: torch.device) -> None:
         if self.cos_sin_cache is None or self.cos_sin_cache.device != device:
-            if torch.cuda.is_current_stream_capturing():
+            if is_current_stream_capturing(device):
                 raise RuntimeError("Warm up V4.1 RoPE before graph capture")
             key = (self._table_key, device)
             table = _ROPE_TABLES.get(key)
@@ -1129,6 +1130,17 @@ class DeepseekV41Indexer(nn.Module):
 
     def query_from_projections(self, q, weights, positions, rotary):
         q = q.unflatten(-1, (self.n_local_heads, self.head_dim))
+        if (
+            q.device.type == "npu"
+            and "950" in current_platform().device_name
+            and q.dtype == weights.dtype == torch.bfloat16
+            and self.head_dim == 128
+            and rotary.dim == 64
+        ):
+            rotary._prepare_cache(q.device)
+            return index_query_rope_weights(
+                q, weights, positions, rotary.cos_sin_cache, self.scale
+            )
         if (
             q.is_cuda
             and current_platform().is_blackwell

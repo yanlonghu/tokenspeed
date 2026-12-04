@@ -186,5 +186,75 @@ if current_platform().is_npu:
     def int8_moe_apply(**kwargs):
         return _int8_moe_apply(**kwargs)
 
+    if "950" in current_platform().device_name:
+        from tokenspeed_kernel_npu.ops import mxfp4_experts
+
+        def _mxfp4_available():
+            try:
+                from deep_gemm import (
+                    get_theoretical_mk_alignment_for_contiguous_layout,
+                    m_grouped_fp8_fp4_gemm_nt_contiguous,
+                )
+            except (ImportError, OSError):
+                return False
+            return callable(m_grouped_fp8_fp4_gemm_nt_contiguous) and callable(
+                get_theoretical_mk_alignment_for_contiguous_layout
+            )
+
+        register_kernel(
+            "moe",
+            "apply",
+            name="ascend_mxfp8_mxfp4_precomputed_moe_apply",
+            solution="deep_gemm",
+            capability=_CAPABILITY,
+            availability=_mxfp4_available,
+            signatures=format_signatures("x", "dense", {torch.bfloat16}),
+            weight_preprocessor=mxfp4_experts.check_weights,
+            priority=Priority.SPECIALIZED,
+            traits={
+                "weight_dtype": frozenset({"mxfp4"}),
+                "activation": frozenset({"silu", "swiglu"}),
+                "swiglu_form": frozenset({"standard"}),
+                "routing_mode": frozenset({"precomputed_topk"}),
+                "supports_deferred_finalize": frozenset({False}),
+                "supports_ep": frozenset({True}),
+                "supports_all_to_all_ep": frozenset({False}),
+                "supports_mixed_tp_ep": frozenset({True}),
+                "hidden_alignment": frozenset({64}),
+                "ispp_alignment": frozenset({64}),
+                "internal_activation_dtype": frozenset({"fp8"}),
+                "supports_bias": frozenset({False}),
+            },
+        )(mxfp4_experts.apply)
+
+        @register_kernel(
+            "moe",
+            "block_scaled_routes",
+            name="ascend_mxfp8_block_scaled_routes",
+            solution="deep_gemm",
+            capability=_CAPABILITY,
+            availability=_mxfp4_available,
+            signatures=format_signatures("x", "dense", {torch.bfloat16}),
+            priority=Priority.SPECIALIZED,
+            traits={
+                "w13_weight_dtype": frozenset({"mxfp8"}),
+                "w2_weight_dtype": frozenset({"mxfp8"}),
+                "hidden_alignment": frozenset({64}),
+                "ispp_alignment": frozenset({64}),
+            },
+        )
+        def ascend_mxfp8_routes(*args, **kwargs):
+            from tokenspeed_kernel.ops.moe.block_scaled import (
+                reference_block_quantize,
+                reference_capped_swiglu,
+            )
+
+            return mxfp4_experts.mxfp8_routes(
+                *args,
+                **kwargs,
+                quantize=reference_block_quantize,
+                activate=reference_capped_swiglu
+            )
+
 
 __all__ = ["moe_apply", "softmax_bias_topk"]

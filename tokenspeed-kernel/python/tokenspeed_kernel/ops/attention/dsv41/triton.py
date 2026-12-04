@@ -405,7 +405,13 @@ def _pack(rows, cache, slots, cache_format):
         or rows.dtype not in (torch.bfloat16, torch.float32)
     ):
         raise ValueError(f"rows must be BF16/FP32 [rows, {dim}]")
-    _same_device(rows, (cache, slots))
+    if rows.device.type == "npu":
+        if cache.device != rows.device or (
+            slots is not None and slots.device != rows.device
+        ):
+            raise ValueError("Rows, cache and slots must share an Ascend device")
+    else:
+        _same_device(rows, (cache, slots))
     if slots is not None:
         _integers(slots, (rows.shape[0],), "slots")
     if rows.shape[0]:

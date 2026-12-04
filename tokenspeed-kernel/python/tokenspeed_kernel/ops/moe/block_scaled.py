@@ -320,7 +320,13 @@ def block_scaled_moe_routes_plan(
     if len(formats) != 2 or hidden <= 0 or intermediate <= 0:
         raise ValueError("Invalid block-scaled expert contract")
     if device.type == "npu":
-        raise NotImplementedError("Block-scaled MoE routes are not supported on NPU")
+        if formats != ("mxfp8", "mxfp8") or "950" not in current_platform().device_name:
+            raise NotImplementedError(
+                "These block-scaled MoE formats are not supported on NPU"
+            )
+        if solution not in (None, "deep_gemm"):
+            raise ValueError("Ascend MXFP8 routes require the deep_gemm solution")
+        solution = "deep_gemm"
     kernel = select_kernel(
         "moe",
         "block_scaled_routes",

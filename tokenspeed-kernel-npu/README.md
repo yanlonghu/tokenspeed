@@ -240,9 +240,38 @@ Build it with its matching CANN and TorchNPU environment. The shifted mHC
 kernel requires the dav-3510 architecture and 32 available AI cores. The
 model probes the BF16 kernel during post-load warmup. An ineligible boundary
 uses the existing model operations. FP8 projection fusion needs a consumer
-for Ascend's packed int16 scales. The sparse FlatKV index scorer and the
-checkpoint's block-scaled expert execution also need NPU coverage before
-an end-to-end run can establish model correctness and speed.
+for Ascend's packed int16 scales.
 
-On a 950DT worker with that build installed, run
-`pytest tokenspeed-kernel-npu/test/test_mhc.py tokenspeed-kernel/test/npu/ops/test_mega_gate.py`.
+### FlatKV sparse index
+
+Install the [DeepSelect revision used by DeepInfer](https://github.com/deepseek-ai/DeepSelect/tree/e90f113014a2b8ad49082ecc4829c4511b1e9c13) alongside DeepGEMM-Ascend.
+The V4.1 indexer reads the owner's page-planar MXFP4 field directly (64 rows,
+68 bytes per row). Full selection uses paged MQA logits. Reindex normalizes
+candidate IDs into an increasing per-query schedule and scores eight rows per
+candidate. Missing pages, duplicate blocks and rows beyond the causal length
+are excluded. DeepSelect picks logical row IDs and candidate blocks. The
+latest causal block is pinned when it contains a valid score. A tile covers
+32 index heads, including heads gathered across a TP group. Full selection
+supports fewer than 2^21 logical rows per query.
+
+### Block-scaled experts
+
+The V4.1 MXFP4 loader supplies packed E2M1 weights and raw group-32 UE8M0
+scales to both native grouped GEMMs. On 950DT, BF16 inputs use MXFP8
+activations. Routed SwiGLU applies the checkpoint clamp and route weight
+before quantization for the down projection. Local experts use contiguous EP
+ownership; the caller owns communication between ranks. Hidden and per-rank
+intermediate widths must be multiples of 64. The separate
+`block_scaled_routes` entry supports MXFP8 for both projections, with its
+interleaved, tanh-capped SwiGLU and optional tensor fold destination.
+
+Run the operator checks in the TokenSpeed environment on a 950DT worker:
+
+```sh
+python -m pytest -q tokenspeed-kernel-npu/test/test_dsv41_950.py \
+  tokenspeed-kernel-npu/test/test_mhc.py tokenspeed-kernel/test/npu/ops/test_mega_gate.py
+```
+
+The hardware cases exercise paged Full/Reindex selection and both expert
+formats. End-to-end accuracy, graph replay and multi-rank throughput still
+require the model checkpoint and a 950DT deployment.

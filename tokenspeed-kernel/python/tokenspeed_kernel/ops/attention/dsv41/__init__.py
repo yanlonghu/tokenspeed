@@ -1761,7 +1761,12 @@ def selection_table(positions, requests, table, ratio):
     and int32 visible lengths[N]. ratio is raw tokens per global cache row.
     """
     if not positions.is_cuda:
-        out = torch.full((positions.numel(), table.shape[1]), -1, dtype=torch.int32)
+        out = torch.full(
+            (positions.numel(), table.shape[1]),
+            -1,
+            dtype=torch.int32,
+            device=table.device,
+        )
         if table.numel():
             values = table[requests.clamp(0, table.shape[0] - 1)]
             out.copy_(
@@ -1898,6 +1903,7 @@ def history_pack(cache, table, visible_rows, *, virtual_block_count, degree, ran
 
 # Backend registration (side-effect imports)
 # isort: off
+import tokenspeed_kernel.ops.attention.dsv41.ascend  # noqa: E402,F401
 import tokenspeed_kernel.ops.attention.dsv41.triton  # noqa: E402,F401
 import tokenspeed_kernel.ops.attention.dsv41._triton.rope  # noqa: E402,F401
 import tokenspeed_kernel.ops.attention.dsv41._triton.kvp  # noqa: E402,F401
@@ -1959,7 +1965,9 @@ def index_select_all(page_table, visible_lens, pages, candidate_block_size, out)
             page_table, visible_lens, pages, candidate_block_size, out
         )
     for destination, counts, stride in ((rows, lengths, 1), (blocks, block_lengths, 8)):
-        ids = torch.arange(destination.shape[1], dtype=torch.int32)
+        ids = torch.arange(
+            destination.shape[1], dtype=torch.int32, device=destination.device
+        )
         offsets = ids * stride
         valid = offsets[None, :] < visible_lens[:, None]
         if page_table.shape[1]:

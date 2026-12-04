@@ -27,7 +27,7 @@ import torch
 from tokenspeed_kernel.ops.gemm import dsv4_linear_fp32
 from tokenspeed_kernel.ops.moe import EplbDispatch, moe_topk
 from tokenspeed_kernel.ops.moe.cuda import moe_finalize_fuse_shared
-from tokenspeed_kernel.platform import pdl_enabled
+from tokenspeed_kernel.platform import current_platform, pdl_enabled
 from torch import nn
 from transformers import PretrainedConfig
 
@@ -192,6 +192,8 @@ def _deepseek_v4_routed_expert_quant_config(
         Mxfp4Config(
             ignored_layers=quant_config.ignored_layers,
             is_checkpoint_mxfp4_serialized=True,
+            is_w4a8_fp8=current_platform().is_npu
+            and "950" in current_platform().device_name,
         ),
         False,
     )
