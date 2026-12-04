@@ -20,9 +20,12 @@
 
 """Ascend MoE kernel registrations."""
 
+import math
+
 import torch
 from tokenspeed_kernel.platform import CapabilityRequirement, current_platform
 from tokenspeed_kernel.registry import Priority, register_kernel
+from tokenspeed_kernel.selection import NoKernelFoundError
 from tokenspeed_kernel.signature import format_signatures
 
 if current_platform().is_npu:
@@ -43,6 +46,80 @@ if current_platform().is_npu:
     )
 
     _CAPABILITY = CapabilityRequirement(vendors=frozenset({"ascend"}))
+
+    def _mega_gate_available():
+        if "950" not in current_platform().device_name:
+            return False
+        try:
+            from deep_gemm import bf16_mega_gate, get_npu_arch
+        except (ImportError, OSError):
+            return False
+        return callable(bf16_mega_gate) and callable(get_npu_arch)
+
+    @register_kernel(
+        "moe",
+        "router_topk",
+        name="ascend_mega_gate",
+        solution="deep_gemm",
+        capability=_CAPABILITY,
+        availability=_mega_gate_available,
+        signatures=format_signatures(
+            ("hidden_states", "gate_weight"), "dense", {torch.bfloat16}
+        ),
+        traits={
+            "hidden_alignment": frozenset({128}),
+            "experts": frozenset(range(4, 513, 4)),
+            "top_k": frozenset(range(1, 33)),
+            "routing_kind": frozenset({"plain", "bias"}),
+            "score_function": frozenset({"sqrt_softplus"}),
+        },
+        priority=Priority.SPECIALIZED,
+    )
+    def ascend_mega_gate(
+        hidden_states,
+        gate_weight,
+        top_k,
+        renormalize,
+        correction_bias,
+        hash_indices_table,
+        input_ids,
+        routed_scaling_factor,
+    ):
+        from deep_gemm import bf16_mega_gate
+
+        # DeepGEMM normalizes the unbiased weights inside the kernel.
+        if (
+            not renormalize
+            or hidden_states.shape[0] > 2**20
+            or hidden_states.shape[1] != gate_weight.shape[1]
+            or hidden_states.device != gate_weight.device
+            or not hidden_states.is_contiguous()
+            or not gate_weight.is_contiguous()
+            or hash_indices_table is not None
+            or input_ids is not None
+            or not math.isfinite(routed_scaling_factor)
+            or (
+                correction_bias is not None
+                and (
+                    correction_bias.dtype != torch.float32
+                    or not correction_bias.is_contiguous()
+                    or correction_bias.device != hidden_states.device
+                )
+            )
+        ):
+            raise NoKernelFoundError("Inputs do not support Ascend Mega Gate")
+        # Return logical experts. TokenSpeed owns physical expert placement.
+        ids, weights = bf16_mega_gate(
+            hidden_states,
+            gate_weight,
+            num_topk=top_k,
+            use_shared_as_routed=False,
+            num_shared_experts=0,
+            routed_scaling_factor=routed_scaling_factor,
+            ep_rank=0,
+            bias=correction_bias,
+        )
+        return weights, ids
 
     @register_kernel(
         "moe",

@@ -91,6 +91,18 @@ Expert selection scores `sigmoid(logit) + bias` with `torch.sigmoid`'s
 reference. The router projection keeps the FP32 accumulator: `skinny_mm` for
 decode-size rows on NVIDIA, the GEMM facade's FP32 output otherwise.
 
+### Ascend 950 V4.1 router
+
+With the optional [DeepGEMM-Ascend revision used by DeepInfer](https://github.com/deepseek-ai/DeepGEMM-Ascend/tree/fd5d22d85e17d6b47bab5587a53cde4a7c3c7cf7)
+installed in the worker environment, V4.1 can select `ascend_mega_gate` for
+BF16 router projection and normalized sqrt-softplus expert selection. Build the
+extension against the same TorchNPU and CANN as the worker. The optional
+correction bias changes the ranking; the weights use the unbiased scores.
+The kernel emits logical expert IDs for TokenSpeed's existing dispatch.
+Hash routing, token-specific image biases and simulated routing keep their
+existing paths. The operator test is
+`pytest tokenspeed-kernel/test/npu/ops/test_mega_gate.py` on an Ascend 950.
+
 ## Deferred route outputs
 
 `bf16_moe_routes` returns individual, unweighted expert outputs. Deferred MXFP4

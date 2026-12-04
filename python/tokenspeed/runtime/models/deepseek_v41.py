@@ -2338,7 +2338,7 @@ class DeepseekV41MoE(DeepseekV4MoE):
     def _compute_topk_output(self, hidden_states, image_mask):
         gate, config = self.gate, self.topk.topk_config
         if (
-            hidden_states.is_cuda
+            (hidden_states.is_cuda or hidden_states.device.type == "npu")
             and (gate.bias_vl is None or image_mask is None)
             and gate.tid2eid is None
             and not self.topk.simulate_routing
