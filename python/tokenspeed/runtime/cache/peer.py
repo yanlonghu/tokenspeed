@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
     from tokenspeed.runtime.cache.host_storage import HostCacheStorage
     from tokenspeed.runtime.cache.transfer.layout import CacheGroupLayout
+    from tokenspeed.runtime.layers.attention.kv_cache.recipes.spec import CacheGroupSpec
     from tokenspeed.runtime.plugins.registry import PeerHostRegionPlanner
 
 # A holder holds at most this many leases (soft and hard pins) at once.
@@ -69,6 +70,22 @@ RECORD_LIFETIME_S = HARD_PIN_S + 30.0
 # that stops waiting cancels the push first.
 PUSH_TIMEOUT_S = 10.0
 HOST_READY_S = 5.0
+
+
+def peer_transfer_group_specs(
+    specs: Sequence[CacheGroupSpec], *, unified: bool
+) -> tuple[CacheGroupSpec, ...]:
+    """Describe the pages a peer can export without changing the local arena."""
+    if not unified:
+        return tuple(specs)
+    from tokenspeed.runtime.layers.attention.kv_cache.recipes.spec import (
+        apply_pd_transfer_policies,
+    )
+
+    return tuple(
+        spec if spec.transfer_policy is not None else default
+        for spec, default in zip(specs, apply_pd_transfer_policies(specs), strict=True)
+    )
 
 
 def peer_incarnation() -> int:

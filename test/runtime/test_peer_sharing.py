@@ -43,6 +43,7 @@ from tokenspeed.runtime.cache.peer import (  # noqa: E402
     peer_incarnation,
     peer_scheduler_config,
     peer_semantic_id,
+    peer_transfer_group_specs,
 )
 from tokenspeed.runtime.cache.transfer.layout import (  # noqa: E402
     CacheField,
@@ -122,6 +123,32 @@ def _spec(group_id: str, attn_kind: str) -> CacheGroupSpec:
         entry_stride_tokens=2,
         replayable=False,
     )
+
+
+def test_unified_peer_export_policies_match_history_and_state():
+    from dataclasses import replace
+
+    history = _spec("history", "full_history")
+    sliding = replace(
+        history, group_id="swa", attn_kind="sliding_window", sliding_window_tokens=128
+    )
+    state = CacheGroupSpec("checkpoint", "state", replayable=False)
+    explicit = replace(history, group_id="explicit", transfer_policy="latest_snapshot")
+    specs = (history, sliding, state, explicit)
+    exported = peer_transfer_group_specs(specs, unified=True)
+    assert [spec.transfer_policy for spec in exported] == [
+        "full_suffix",
+        "full_suffix",
+        "latest_snapshot",
+        "latest_snapshot",
+    ]
+    assert [spec.transfer_policy for spec in specs] == [
+        None,
+        None,
+        None,
+        "latest_snapshot",
+    ]
+    assert peer_transfer_group_specs(specs, unified=False) == specs
 
 
 def _setup():

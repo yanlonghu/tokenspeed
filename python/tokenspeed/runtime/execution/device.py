@@ -2536,7 +2536,11 @@ def build_device_side(
     peer_deployment_id = None
     if peer_outbox is not None:
         from tokenspeed.runtime.cache.l3.factory import cache_layout_deployment_id
-        from tokenspeed.runtime.cache.peer import build_peer_geometry, peer_semantic_id
+        from tokenspeed.runtime.cache.peer import (
+            build_peer_geometry,
+            peer_semantic_id,
+            peer_transfer_group_specs,
+        )
         from tokenspeed.runtime.plugins.registry import get_peer_host_region_planner
 
         arena = views.token_to_kv_pool.arena
@@ -2601,7 +2605,12 @@ def build_device_side(
             semantic_id = hashlib.sha256(json.dumps(identity).encode()).digest()
             schema = CacheTransferSchema()
         transfer_contract = CacheTransferContract(
-            arena.plan, tuple(arena.cache_group_specs), schema
+            arena.plan,
+            peer_transfer_group_specs(
+                arena.cache_group_specs,
+                unified=server_args.disaggregation_mode == "null",
+            ),
+            schema,
         ).to_wire_bytes()
 
         def describe_peer_geometry(digest: bytes) -> PeerGeometry:
