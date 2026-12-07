@@ -356,6 +356,17 @@ public:
     std::int32_t LeafDistance() const { return leaf_distance_; }
     std::size_t Size() const { return nodes_.size(); }
     std::size_t PrefixSegments() const { return prefixes_.size(); }
+    // Follow actual token ancestry, including partial pages sharing the same page hash.
+    // Stop at a junction: a publication on one branch cannot retire its siblings.
+    template <typename Visit>
+    void VisitSuperseded(const ContentHash& published, std::int32_t anchor_tokens, Visit visit) const {
+        const auto it = nodes_.find(published);
+        if (it == nodes_.end()) return;
+        for (const Node* node = it->second.parent; node && node->children.size() == 1; node = node->parent) {
+            if (node->num_tokens % anchor_tokens != 0) visit(*node->hash);
+        }
+    }
+
     bool Contains(const ContentHash& hash) const { return nodes_.contains(hash); }
 
 private:

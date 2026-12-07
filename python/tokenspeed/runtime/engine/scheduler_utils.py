@@ -156,6 +156,7 @@ def make_config(
     demote_superseded_state_checkpoints: bool = False,
     drop_short_prompt_end_checkpoints: bool = False,
     max_kv_page_num: int = 0,
+    rollout_state_anchor_tokens: int = 0,
     checkpoint_retention_requests: int | None = None,
     checkpoint_retention_leaf_distance: int | None = None,
     prefill_chunk_yield_tokens: int = 0,
@@ -366,6 +367,8 @@ def make_config(
         cfg.state_checkpoint_in_forward = True
     if demote_superseded_state_checkpoints:
         cfg.demote_superseded_state_checkpoints = True
+    if rollout_state_anchor_tokens:
+        cfg.rollout_state_anchor_tokens = rollout_state_anchor_tokens
     if drop_short_prompt_end_checkpoints:
         cfg.drop_short_prompt_end_checkpoints = True
     if prefix_cache_evict_policy != "lru":

@@ -181,6 +181,9 @@ std::optional<WriteBackOperation> Scheduler::publishCompletedPages(Request& requ
     if (completed.completed_pages) {
         registerKvEventPublication(request, progress.prefix_hashes, *completed.completed_pages);
         coordinator_.CacheCompletedBlocks(request.BlockTablesRef(), completed, progress.access_epoch);
+        if (config_.rollout_state_anchor_tokens && completed.completed_pages->publish_state) {
+            coordinator_.RetireSupersededState(*completed.completed_pages, config_.rollout_state_anchor_tokens);
+        }
     }
     // The end state this finish publishes supersedes the checkpoint the turn
     // resumed from (MarkSupersededStateInput). A finish that publishes no end

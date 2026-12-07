@@ -560,3 +560,84 @@ def test_host_cache_stats_count_eviction_write_backs():
     assert (device.admission.blocks, device.stranded_suffix.blocks) == (4, 0)
     # b's tail is the Host's one entry.
     assert scheduler.host_pool_cached_blocks() == 1
+
+
+def _rollout_scheduler(interval):
+    cfg = _make_k3_config()
+    cfg.role = cfg.Role.P
+    cfg.rollout_state_anchor_tokens = interval
+    groups = cfg.cache_groups
+    for group in groups:
+        group.transfer_policy = (
+            ts.CacheTransferPolicy.LatestSnapshot
+            if group.attn_kind == ts.AttnKind.State
+            else ts.CacheTransferPolicy.FullSuffix
+        )
+    cfg.cache_groups = groups
+    return ts.Scheduler(cfg)
+
+
+def _rollout_turn(scheduler, rid, tokens, *, success=True):
+    scheduler.submit_requests([_spec(rid, tokens)])
+    scheduler.advance(ExecutionEvent().add_event(ts.PD.BootstrappedEvent(rid)))
+    first_hit = None
+    while True:
+        plan = scheduler.next_execution_plan()
+        if plan.remote_decode:
+            break
+        batch = _find_forward_op(plan)
+        hit = batch.extend_prefix_lens[0]
+        if first_hit is None:
+            first_hit = hit
+        _advance(
+            scheduler, rid, [81] if hit + batch.input_lengths[0] == len(tokens) else []
+        )
+    terminal = ts.PD.SucceededEvent if success else ts.PD.FailedEvent
+    scheduler.advance(ExecutionEvent().add_event(terminal(rid)))
+    return first_hit
+
+
+@pytest.mark.parametrize("interval, fork_hit", [(0, 11), (8, 8)])
+def test_rollout_keeps_anchor_and_branch_heads(interval, fork_hit):
+    scheduler = _rollout_scheduler(interval)
+    main = list(range(16))
+    assert _rollout_turn(scheduler, "anchor", main[:8]) == 0
+    assert _rollout_turn(scheduler, "first", main[:11]) == 8
+    assert _rollout_turn(scheduler, "failed", main[:12], success=False) == 11
+    assert _rollout_turn(scheduler, "aligned-end", main[:12]) == 11
+    assert _rollout_turn(scheduler, "next", main[:13]) == 12
+    assert _rollout_turn(
+        scheduler, "immediate-fork", main[:12] + [96], success=False
+    ) == (8 if interval else 12)
+    assert _rollout_turn(scheduler, "fork", main[:11] + [98]) == fork_hit
+    assert _rollout_turn(scheduler, "fork-continues", main[:11] + [98, 99]) == 12
+    assert _rollout_turn(scheduler, "main-continues", main[:14]) == 13
+
+
+def test_rollout_waits_for_reader_before_recycling():
+    scheduler = _rollout_scheduler(8)
+    main = list(range(16))
+    _rollout_turn(scheduler, "anchor", main[:8])
+    _rollout_turn(scheduler, "old", main[:11])
+
+    scheduler.submit_requests(
+        [_spec("reader", main[:11] + [95]), _spec("writer", main[:12])]
+    )
+    scheduler.advance(
+        ExecutionEvent()
+        .add_event(ts.PD.BootstrappedEvent("reader"))
+        .add_event(ts.PD.BootstrappedEvent("writer"))
+    )
+    batch = _find_forward_op(scheduler.next_execution_plan())
+    assert list(batch.extend_prefix_lens) == [11, 11]
+    _advance(scheduler, "writer", [81])
+    assert list(scheduler.next_execution_plan().remote_decode.request_ids) == ["writer"]
+    scheduler.advance(ExecutionEvent().add_event(ts.PD.SucceededEvent("writer")))
+    assert (
+        _rollout_turn(scheduler, "while-pinned", main[:11] + [97], success=False) == 11
+    )
+
+    _advance(scheduler, "reader", [81])
+    assert list(scheduler.next_execution_plan().remote_decode.request_ids) == ["reader"]
+    scheduler.advance(ExecutionEvent().add_event(ts.PD.FailedEvent("reader")))
+    assert _rollout_turn(scheduler, "unleased", main[:11] + [98]) == 8

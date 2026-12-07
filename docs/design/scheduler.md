@@ -289,6 +289,13 @@ entry both prefill paths call), what each group demands for it in
 `scheduler/operations/group_demands.h` (`ReservePrefillDemands` and
 `ShapeReplayablePrefillDemands`).
 
+For single-line rollouts, `--rollout-state-anchor-tokens 1024` keeps a published
+State checkpoint at each multiple of 1024 and the latest endpoint on each
+token branch. Once a successor is published, the scheduler reclaims older
+State blocks after readers and pending Host writes release them. A fork from
+a retired endpoint recomputes from its remaining matched prefix. Zero (the
+default) preserves ordinary checkpoint retention.
+
 **Junction cut.** A chunk is never shortened to a page boundary: a prompt
 end publishes its partial page as a tail (§1.2), so a chunk ending mid-page
 costs nothing. The one cut is the *junction* of a hit: when the KV reach `T`

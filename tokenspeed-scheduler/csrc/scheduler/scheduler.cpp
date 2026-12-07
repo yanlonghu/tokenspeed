@@ -815,6 +815,10 @@ ExecutionPlan Scheduler::NextExecutionPlan(PlanOptions options) {
         return true;
     });
 
+    // Finished readers have released their pins. Retire their old State before
+    // a new admission can acquire it in this same plan.
+    if (config_.rollout_state_anchor_tokens) coordinator_.CollectRetiredState();
+
     if (storage_transfers_) {
         ProfileSpan profile_span{"Scheduler::prepareStorage"};
         for (const auto& request : requests_) prepareStorage(*request);

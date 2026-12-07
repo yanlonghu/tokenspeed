@@ -86,6 +86,9 @@ PrefixCacheEvictionConfig SchedulerConfig::ResolveEvictionConfig() const {
 }
 
 void SchedulerConfig::Validate() const {
+    if (rollout_state_anchor_tokens < 0) {
+        throw std::invalid_argument("rollout_state_anchor_tokens must be nonnegative");
+    }
     const auto eviction = ResolveEvictionConfig();
     if (evict_host_tail_checkpoints_first && host_write_policy != HostWritePolicy::kWriteBack) {
         throw std::invalid_argument("--kvstore-evict-tail-checkpoints-first requires write_back");

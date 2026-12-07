@@ -211,6 +211,7 @@ void CacheCoordinator::ClearCacheRetainingStorage() {
     evictor_.InvalidateHostEntries();
     store_.Boundaries().ClearAfterCacheClear();
     store_.Checkpoints().Clear();
+    retired_state_.clear();
 }
 
 bool CacheCoordinator::ClearDeviceCache() {
@@ -233,6 +234,7 @@ bool CacheCoordinator::ClearDeviceCache() {
         }
     }
 
+    if (!store_.HostPool()) retired_state_.clear();
     host_.DropPendingStores();
     // The cascade of an earlier eviction may already have taken one.
     for (const CacheEvictor::UnevictedVictim& victim : evictor_.EvictPlanned(
@@ -299,6 +301,7 @@ bool CacheCoordinator::ClearCache() {
     // evictions queued for collection goes, and so do the tail hints.
     store_.Boundaries().ClearAfterCacheClear();
     store_.Checkpoints().Clear();
+    retired_state_.clear();
     return true;
 }
 
@@ -929,18 +932,64 @@ bool CacheCoordinator::IsDeviceBlock(const CacheBlockRef& block) const {
     return block && block->IsOwnedBy(store_.DevicePool());
 }
 
+void CacheCoordinator::RetireSupersededState(const CompletedPages& published, std::int32_t anchor_tokens) {
+    const auto hash = published.tail ? published.tail->hash : ContentHash{published.prefix_hashes.back()};
+    if (!HoldsStateCheckpoint(hash)) return;
+    store_.Checkpoints().VisitSuperseded(hash, anchor_tokens,
+                                         [&](const ContentHash& old) { retired_state_.insert(old); });
+}
+
+std::vector<CacheStore::NodeEntry> CacheCoordinator::nodeEntries(const BoundaryTree::Node& node) const {
+    std::vector<CacheStore::NodeEntry> entries = store_.NodeEntries(store_.DevicePool(), node);
+    for (const BlockPool* pool : std::array<const BlockPool*, 2>{store_.HostPool(), store_.DiskPool()}) {
+        if (pool != nullptr) {
+            std::ranges::copy(store_.NodeEntries(*pool, node), std::back_inserter(entries));
+        }
+    }
+    return entries;
+}
+
+void CacheCoordinator::evictUnusedEntries(const std::vector<CacheStore::NodeEntry>& entries) {
+    for (const CacheStore::NodeEntry& entry : entries) {
+        if (entry.pool == &store_.DevicePool()) {
+            FatalCheck(evictor_
+                           .EvictCachedBlockAlone(entry.group_id, entry.location,
+                                                  &CacheEvictor::DeviceEvictionStats::dead_entry_collection,
+                                                  /*write_back_segment=*/nullptr)
+                           .has_value(),
+                       "a dead Device entry became pinned");
+        } else if (entry.pool == store_.HostPool()) {
+            // A checkpoint takes the other State groups' at its hash along.
+            if (store_.Groups()[entry.group_id].Index().Contains(*store_.HostPool(), entry.location)) {
+                FatalCheck(evictor_.EvictHostCachedBlock(entry.group_id, entry.location,
+                                                         &CacheEvictor::HostEvictionStats::dead_entry),
+                           "a dead Host entry became pinned");
+            }
+        } else if (store_.Groups()[entry.group_id].Index().Contains(*store_.DiskPool(), entry.location)) {
+            FatalCheck(evictor_.EvictDiskCachedBlock(entry.group_id, entry.location,
+                                                     &CacheEvictor::DiskEvictionStats::dead_entry),
+                       "a dead Disk entry became pinned");
+        }
+    }
+}
+
+void CacheCoordinator::CollectRetiredState() {
+    // A reader or an outstanding copy pins the State blocks. Wait for every
+    // group before evicting any, including a Host copy published by its ACK.
+    std::erase_if(retired_state_, [&](const ContentHash& hash) {
+        const auto* node = store_.Boundaries().Find(hash);
+        if (!node) return true;
+        if (node->PendingHostStores()) return false;
+        auto entries = nodeEntries(*node);
+        std::erase_if(entries, [&](const auto& entry) { return !GroupIsState(entry.group_id); });
+        if (std::ranges::any_of(entries, &CacheStore::NodeEntry::in_use)) return false;
+        evictUnusedEntries(entries);
+        return true;
+    });
+}
+
 void CacheCoordinator::CollectDeadEntries() {
     ProfileSpan profile_span{"CacheCoordinator::CollectDeadEntries"};
-    // A node's entries, the Device's before the Host's before the Disk's.
-    const auto entries_of = [&](const BoundaryTree::Node& node) {
-        std::vector<CacheStore::NodeEntry> entries = store_.NodeEntries(store_.DevicePool(), node);
-        for (const BlockPool* pool : std::array<const BlockPool*, 2>{store_.HostPool(), store_.DiskPool()}) {
-            if (pool != nullptr) {
-                std::ranges::copy(store_.NodeEntries(*pool, node), std::back_inserter(entries));
-            }
-        }
-        return entries;
-    };
     // Judged on the state at collection, not at queueing. A node no
     // prefix-closed group holds on any tier is a gap, whatever State
     // entries or children it keeps. Nothing is dead while a store is
@@ -950,7 +999,7 @@ void CacheCoordinator::CollectDeadEntries() {
                ((store_.NumStateGroups() > 0 && !node.HasCheckpointBoundaryInSubtree()) ||
                 (node.tail_tokens > 0 && !store_.Boundaries().Tails().Contains(node.hash)) ||
                 (store_.HasPrefixClosedGroups() &&
-                 std::ranges::none_of(entries_of(node), [&](const CacheStore::NodeEntry& entry) {
+                 std::ranges::none_of(nodeEntries(node), [&](const CacheStore::NodeEntry& entry) {
                      return store_.Groups()[entry.group_id].Matcher().IsPrefixClosed();
                  })));
     };
@@ -968,7 +1017,7 @@ void CacheCoordinator::CollectDeadEntries() {
         // passes.
         std::vector<std::pair<const BoundaryTree::Node*, std::vector<CacheStore::NodeEntry>>> climbed;
         while (top->parent != nullptr && dead(*top->parent)) {
-            std::vector<CacheStore::NodeEntry> parent_entries = entries_of(*top->parent);
+            std::vector<CacheStore::NodeEntry> parent_entries = nodeEntries(*top->parent);
             if (std::ranges::any_of(parent_entries, &CacheStore::NodeEntry::in_use)) {
                 break;
             }
@@ -999,7 +1048,7 @@ void CacheCoordinator::CollectDeadEntries() {
             const std::vector<CacheStore::NodeEntry> node_entries =
                 next_climbed < climbed.size() && climbed[next_climbed].first == frame.node
                     ? std::move(climbed[next_climbed++].second)
-                    : entries_of(*frame.node);
+                    : nodeEntries(*frame.node);
             for (const CacheStore::NodeEntry& entry : node_entries) {
                 in_use = in_use || entry.in_use;
                 if (!entry.in_use) {
@@ -1014,27 +1063,7 @@ void CacheCoordinator::CollectDeadEntries() {
         }
         // The evictions below may take the node away.
         ContentHash root = top->hash;
-        for (const CacheStore::NodeEntry& entry : entries_to_evict) {
-            if (entry.pool == &store_.DevicePool()) {
-                FatalCheck(evictor_
-                               .EvictCachedBlockAlone(entry.group_id, entry.location,
-                                                      &CacheEvictor::DeviceEvictionStats::dead_entry_collection,
-                                                      /*write_back_segment=*/nullptr)
-                               .has_value(),
-                           "a dead Device entry became pinned");
-            } else if (entry.pool == store_.HostPool()) {
-                // A checkpoint takes the other State groups' at its hash along.
-                if (store_.Groups()[entry.group_id].Index().Contains(*store_.HostPool(), entry.location)) {
-                    FatalCheck(evictor_.EvictHostCachedBlock(entry.group_id, entry.location,
-                                                             &CacheEvictor::HostEvictionStats::dead_entry),
-                               "a dead Host entry became pinned");
-                }
-            } else if (store_.Groups()[entry.group_id].Index().Contains(*store_.DiskPool(), entry.location)) {
-                FatalCheck(evictor_.EvictDiskCachedBlock(entry.group_id, entry.location,
-                                                         &CacheEvictor::DiskEvictionStats::dead_entry),
-                           "a dead Disk entry became pinned");
-            }
-        }
+        evictUnusedEntries(entries_to_evict);
         if (in_use) {
             waiting_roots.insert(root);
             waiting.push_back(std::move(root));

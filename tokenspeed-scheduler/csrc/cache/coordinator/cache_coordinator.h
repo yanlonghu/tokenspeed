@@ -468,6 +468,8 @@ public:
     // root with an entry in use waits for the next call. The scheduler calls it
     // once per plan, after the build and its write-back drain.
     void CollectDeadEntries();
+    void CollectRetiredState();
+    void RetireSupersededState(const CompletedPages& published, std::int32_t anchor_tokens);
 
     // The segments this plan's admissions and restores recorded
     // (CacheEvictor::TakeSegments); the write-back drain is their one consumer.
@@ -658,6 +660,8 @@ private:
     // boundary tree hands it each residency change); a checkpoint a
     // publication observes gets its residency here.
     void recordCheckpoints(const CompletedPages& completed, std::uint64_t access_epoch);
+    std::vector<CacheStore::NodeEntry> nodeEntries(const BoundaryTree::Node& node) const;
+    void evictUnusedEntries(const std::vector<CacheStore::NodeEntry>& entries);
     void syncCheckpoint(const ContentHash& hash);
     // Whether an imaged slot belongs to the page the computed frontier ends
     // inside: the restored request writes and later republishes those blocks,
@@ -697,6 +701,7 @@ private:
     // read lands in.
     StorageQueries storage_;
     // The cache owners of the admitted requests.
+    std::unordered_set<ContentHash> retired_state_;
     SessionRegistry sessions_;
     // SetDeviceHitCollection.
     bool collects_device_hits_{false};

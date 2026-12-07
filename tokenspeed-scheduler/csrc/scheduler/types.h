@@ -251,6 +251,7 @@ struct SchedulerConfig {
     // chosen from PD measurements; the same case exists at the fused first
     // decode, and applying the drop there is a possible follow-up.
     bool drop_short_prompt_end_checkpoints{false};
+    std::int32_t rollout_state_anchor_tokens{0};
     // A finish that publishes an in-forward State checkpoint past the one it
     // resumed from, itself an in-forward checkpoint whose request resumed from
     // an earlier one, demotes that earlier one -- two turns back on the

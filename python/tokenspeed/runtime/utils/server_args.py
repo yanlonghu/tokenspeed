@@ -591,6 +591,7 @@ class ServerArgs:
     # checkpoint whose end lies inside a page publishes no state and no KV tail
     # there either (docs/design/scheduler.md section 1.2).
     enable_state_checkpoint_in_forward: bool = False
+    rollout_state_anchor_tokens: int = 0
     # Hybrid models: a State checkpoint a later request's checkpoint extends
     # ranks, under cache pressure, as if last used this many new requests ago. None
     # is the scheduler's default, 16 times the per-rank batch size.
@@ -4558,6 +4559,13 @@ class ServerArgs:
             default=None,
             help="Required with GDS and Disk: read cost A per block plus B per aligned byte, "
             "in prefill-cost units; finite A>=0, B>0.",
+        )
+        parser.add_argument(
+            "--rollout-state-anchor-tokens",
+            type=int,
+            default=ServerArgs.rollout_state_anchor_tokens,
+            help="Retain the newest State endpoint on each rollout branch and keep "
+            "published checkpoints at multiples of this interval. Zero disables pruning.",
         )
         parser.add_argument(
             "--checkpoint-retention-requests",
