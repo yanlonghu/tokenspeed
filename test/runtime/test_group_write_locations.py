@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +44,32 @@ from tokenspeed.runtime.layers.attention.kv_cache.recipes.spec import CacheGroup
 
 FULL = "full_attention"
 SWA = "sliding_attention"
+
+
+@pytest.mark.parametrize("width", [1, 8, 129])
+def test_npu_decode_windows_in_widely_separated_page_table_rows(width):
+    pytest.importorskip("torch_npu")
+    if not torch.npu.is_available():
+        pytest.skip("NPU unavailable")
+
+    bs, pages = 8, 262144
+    page_sizes = torch.tensor([1, 64], dtype=torch.int32)
+    lengths = torch.tensor(
+        [0, 4, 66, 193, pages, pages // 2, pages - 10, pages + 3], dtype=torch.int32
+    )
+    tables = torch.arange(2 * bs * pages, dtype=torch.int32).reshape(2, bs, pages)
+    tables += 2**26  # Valid slots in the second group exceed int32.
+    tables[..., ::5] = 0
+    tables[..., ::7] = -1
+    device_tables, device_pages, device_lengths = (
+        tensor.to("npu") for tensor in (tables, page_sizes, lengths)
+    )
+    for write in (decode_write_locations, window_write_locations):
+        expected = torch.full((2, bs * width + 1), -1, dtype=torch.int64)
+        actual = expected.to("npu")
+        write(tables, page_sizes, lengths, expected, bs, width)
+        write(device_tables, device_pages, device_lengths, actual, bs, width)
+        assert torch.equal(actual.cpu(), expected)
 
 
 class TestWindowWriteLocationsTest:
@@ -341,8 +368,13 @@ class TestHostPageSizeMirror:
         tables = torch.tensor([3, 0, -1], dtype=torch.int32).expand(2, 3, 3).clone()
         stacks.tables.copy_(tables.to(device))
         lengths = torch.tensor([3, 7, 2**31 - 2], dtype=torch.int32, device=device)
-        # Prove the guard detects the old device-scalar fallback.
-        with pytest.raises(AssertionError, match="page-size scalar"):
+        # Without a mirror, Torch reads a page-size scalar and Triton loads it on device.
+        unmirrored = (
+            pytest.raises(AssertionError, match="page-size scalar")
+            if device == "cpu"
+            else nullcontext()
+        )
+        with unmirrored:
             with NoScalarReads():
                 decode_write_locations(
                     stacks.tables,
