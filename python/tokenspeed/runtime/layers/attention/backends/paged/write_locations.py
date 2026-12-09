@@ -63,14 +63,24 @@ def _decode_locs_kernel(
     tokens_per_req,
     seq_len_offset,  # added to every loaded length
     BLOCK: tl.constexpr,
+    PER_REQUEST: tl.constexpr,
 ):
     g = tl.program_id(0).to(tl.int64)
     start = tl.program_id(1).to(tl.int64) * BLOCK
-    tok = start + tl.arange(0, BLOCK)  # token-major index into out[g]
-    mask = tok < num_tokens
-    req = tok // tokens_per_req
-    step = tok % tokens_per_req
-    seq_len = tl.load(seq_lens_ptr + req, mask=mask, other=1).to(tl.int64)
+    lanes = start + tl.arange(0, BLOCK)
+    if PER_REQUEST:
+        # Keep the indirect page loads in one row even when table rows are far apart.
+        req = tl.program_id(2).to(tl.int64)
+        step = lanes
+        tok = req * tokens_per_req + step
+        mask = step < tokens_per_req
+        seq_len = tl.load(seq_lens_ptr + req).to(tl.int64)
+    else:
+        tok = lanes
+        mask = tok < num_tokens
+        req = tok // tokens_per_req
+        step = tok % tokens_per_req
+        seq_len = tl.load(seq_lens_ptr + req, mask=mask, other=1).to(tl.int64)
     pos = tl.maximum(seq_len + seq_len_offset - tokens_per_req + step, 0)
     page_size = tl.load(page_sizes_ptr + g).to(tl.int64)
     page_idx = pos // page_size
@@ -311,8 +321,13 @@ def _write_locations(
             f"need {num_tokens} (bs={bs}, tokens_per_req={n})"
         )
     if tables.is_cuda or tables.device.type == "npu":
-        block = 128
-        grid = (tables.shape[0], triton.cdiv(num_tokens, block))
+        per_request = tables.device.type == "npu"
+        if per_request:
+            block = min(triton.next_power_of_2(n), 128)
+            grid = (tables.shape[0], triton.cdiv(n, block), bs)
+        else:
+            block = 128
+            grid = (tables.shape[0], triton.cdiv(num_tokens, block))
         _decode_locs_kernel[grid](
             tables,
             page_sizes,
@@ -326,6 +341,7 @@ def _write_locations(
             n,
             seq_len_offset,
             BLOCK=block,
+            PER_REQUEST=per_request,
         )
         return
     _validate_cpu_page_sizes(page_sizes_cpu, tables.shape[0])
