@@ -135,6 +135,13 @@ def test_paged_selection(monkeypatch, native):
             cache_unpack(packed_key, "index", None), key, rtol=0, atol=0
         )
         scorer = index_topk
+    # Even with more output slots than candidate blocks, holes stay invalid.
+    _, _, short_blocks, short_counts = scorer(
+        *args, None, 1, 32, 8, 2, 256, None, None, None
+    )
+    assert short_counts.tolist() == [9, 0]
+    assert short_blocks[0].tolist() == list(range(8)) + [16] + [-1] * 23
+    assert short_blocks[1].tolist() == [-1] * 32
     rows, n, blocks, b = scorer(*args, None, 1, 2, 8, 2, 256, None, None, None)
     assert rows.tolist() == [[3], [-1]] and n.tolist() == [1, 0]
     assert blocks.tolist() == [[0, 16], [-1, -1]] and b.tolist() == [2, 0]

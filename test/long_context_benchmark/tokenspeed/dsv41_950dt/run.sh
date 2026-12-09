@@ -29,10 +29,16 @@ dry=${2:-}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 : "${MODEL_PATH:?Set MODEL_PATH to the local DeepSeek-V4.1-Flash checkpoint directory}"
 port=${PORT:-8000}
-if [[ $mode == prefill ]]; then
-    nodes=1; world=8; tp=8; dp=1; rank=${NODE_RANK:-0}; master=${MASTER_ADDR:-127.0.0.1}
+# An eight-card decode smoke run uses the same TP/EP layout as local prefill.
+nodes=1
+if [[ $mode == decode ]]; then
+    nodes=${DECODE_NODES:-8}
+    [[ $nodes == 1 || $nodes == 8 ]] || fail "Set DECODE_NODES to 1 (smoke) or 8 (64-card run)"
+fi
+if [[ $nodes == 1 ]]; then
+    world=8; tp=8; dp=1; rank=${NODE_RANK:-0}; master=${MASTER_ADDR:-127.0.0.1}
 else
-    nodes=8; world=64; tp=1; dp=64
+    world=64; tp=1; dp=64
     rank=${NODE_RANK:?Set NODE_RANK to 0..7}; master=${MASTER_ADDR:?Set MASTER_ADDR to the reachable node-zero address}
 fi
 [[ $rank =~ ^[0-7]$ ]] && (( rank < nodes )) || fail "Invalid NODE_RANK for $mode"

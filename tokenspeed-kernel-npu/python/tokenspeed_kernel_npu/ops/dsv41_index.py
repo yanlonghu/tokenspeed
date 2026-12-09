@@ -84,14 +84,14 @@ def select_ids(scores, rows, k):
 
     width = scores.size(1)
     align = deep_select.get_stride_requirement()[0] // scores.element_size()
-    stride = ((max(k, width) + align - 1) // align) * align
-    if scores.stride(1) != 1 or scores.stride(0) % align or width < k:
+    stride = ((width + align - 1) // align) * align
+    if scores.stride(1) != 1 or scores.stride(0) % align:
         scores = F.pad(scores.contiguous(), (0, stride - width), value=-torch.inf)[
-            :, : max(k, width)
+            :, :width
         ]
     _, picks = deep_select.topk(
         scores,
-        k,
+        min(k, width),
         sorted_index=True,
         indices_type=torch.int32,
         idx_oob_fill_value=-1,
@@ -104,7 +104,10 @@ def select_ids(scores, rows, k):
     ids = rows.expand(scores.size(0), -1).gather(1, picks)
     sentinel = torch.iinfo(torch.int32).max
     ids = ids.masked_fill(~valid, sentinel).sort(1).values
-    return ids.masked_fill(ids == sentinel, -1).int(), valid.sum(1, dtype=torch.int32)
+    ids = ids.masked_fill(ids == sentinel, -1).int()
+    if width < k:
+        ids = F.pad(ids, (0, k - width), value=-1)
+    return ids, valid.sum(1, dtype=torch.int32)
 
 
 def index_topk(

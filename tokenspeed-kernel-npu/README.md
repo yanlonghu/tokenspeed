@@ -319,6 +319,14 @@ Prefill measures one uncached prompt at each length (2K to 32K) with one
 output token. Decode submits concurrent independent 128K prompts with 128
 output tokens at concurrency 8 through 256. Adjust `PREFILL_LENGTHS`,
 `DECODE_CONTEXT`, `DECODE_TOKENS` and `CONCURRENCIES` for a smaller run.
+For a single-node decode smoke test, use
+`DECODE_NODES=1 DECODE_CONTEXT=2048 DECODE_TOKENS=32 CONCURRENCIES=1` with the
+decode launcher. It uses attention TP8 and EP8. The default eight-node
+decode launch uses attention TP1, DP64 and EP64. Compare performance within
+the same layout. On 950, index selection requests at most as many scored
+columns as exist in the window. Extra output slots are filled with -1 after
+selection, preserving the fixed-width KV lookup interface.
+
 Mean TTFT and TPOT use the first and last nonempty streamed text chunks.
 Input/output token rates use total HTTP workload wall time, including prefill
 on the decode deployment. These eager serving measurements cover the full
