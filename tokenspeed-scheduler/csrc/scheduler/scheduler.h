@@ -55,6 +55,7 @@ public:
 
     void SubmitRequests(const std::vector<RequestSpec>& request_specs);
     std::vector<std::string> CalcRollingHash(const std::vector<std::int32_t>& input_tokens, bool apply_match = false);
+    std::int32_t GetHostMatchPageCount(const std::vector<std::int32_t>& input_tokens);
 
     ExecutionPlan NextExecutionPlan();
 

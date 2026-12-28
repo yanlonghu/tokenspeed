@@ -68,6 +68,7 @@ protected:
             .request_id = id,
             .tokens = tokens,
             .rolling_hashes = MakePageHashes(storage_hit_pages, "rh"),
+            .rolling_hash_start_page = 0,
             .storage_hit_pages = storage_hit_pages,
         };
     }

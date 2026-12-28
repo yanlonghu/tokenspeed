@@ -90,6 +90,7 @@ public:
     // After this call the Prefetching state's host_pages_ is empty.
     OwnedPages TakeHostPages();
     std::int32_t GetPrefetchStartPage() const;
+    std::int32_t GetPrefetchHashOffset() const;
 
     const StorageInfo& GetStorageInfo() const { return storage_info_; }
 

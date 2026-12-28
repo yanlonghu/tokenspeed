@@ -881,6 +881,7 @@ class EventLoop:
                 self.pd_kv_transfer.register(spec.request_id, bootstrap)
 
             if self.memory_executor is not None:
+                hash_start_page = self.scheduler.get_host_match_page_count(spec.tokens)
                 hashes = calc_l3_query_hashes(self.scheduler, spec.tokens)
                 if hashes and len(hashes) > self.prefetch_threshold:
                     hit_pages = self.memory_executor.query_l3_pages(hashes)
@@ -892,6 +893,7 @@ class EventLoop:
                         self.prefetch_threshold,
                     )
                     spec.rolling_hashes = hashes
+                    spec.rolling_hash_start_page = hash_start_page
                     spec.storage_hit_pages = hit_pages
             admitted_specs.append(spec)
 

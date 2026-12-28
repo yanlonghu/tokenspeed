@@ -248,6 +248,7 @@ NB_MODULE(tokenspeed_scheduler_ext, m) {
         .def_rw("request_id", &tokenspeed::RequestSpec::request_id)
         .def_rw("tokens", &tokenspeed::RequestSpec::tokens)
         .def_rw("rolling_hashes", &tokenspeed::RequestSpec::rolling_hashes)
+        .def_rw("rolling_hash_start_page", &tokenspeed::RequestSpec::rolling_hash_start_page)
         .def_rw("storage_hit_pages", &tokenspeed::RequestSpec::storage_hit_pages);
 
     nb::module_ forward_event = m.def_submodule("ForwardEvent");
@@ -434,6 +435,8 @@ NB_MODULE(tokenspeed_scheduler_ext, m) {
         .def("get_request_token_size", &tokenspeed::Scheduler::GetRequestTokenSize, nb::arg("id"))
         .def("calc_rolling_hash", &tokenspeed::Scheduler::CalcRollingHash, nb::arg("input_tokens"),
              nb::arg("apply_match") = false)
+        .def("get_host_match_page_count", &tokenspeed::Scheduler::GetHostMatchPageCount,
+             nb::arg("input_tokens"))
         .def("paged_cache_group_ids", &tokenspeed::Scheduler::PagedCacheGroupIds)
         .def("paged_cache_group_total_pages", &tokenspeed::Scheduler::PagedCacheGroupTotalPages, nb::arg("group_id"))
         .def("paged_cache_group_available_pages", &tokenspeed::Scheduler::PagedCacheGroupAvailablePages,

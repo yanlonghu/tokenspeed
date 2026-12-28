@@ -75,9 +75,12 @@ void Scheduler::handleEvent(const cache::PrefetchDone& event) {
             // Storage hashes for L3 backup (optional).
             const auto& storage = req->GetStorageInfo();
             std::vector<std::string> page_hashes;
-            if (!storage.rolling_hashes.empty()) {
-                std::int32_t nh = std::min(n_tokens, static_cast<std::int32_t>(storage.rolling_hashes.size()));
-                page_hashes.assign(storage.rolling_hashes.begin(), storage.rolling_hashes.begin() + nh);
+            const std::int32_t hash_offset = req->GetPrefetchHashOffset();
+            if (hash_offset >= 0 && hash_offset < static_cast<std::int32_t>(storage.rolling_hashes.size())) {
+                std::int32_t nh = std::min(
+                    n_tokens, static_cast<std::int32_t>(storage.rolling_hashes.size()) - hash_offset);
+                page_hashes.assign(storage.rolling_hashes.begin() + hash_offset,
+                                   storage.rolling_hashes.begin() + hash_offset + nh);
             }
 
             // Take the first n_tokens pages as allocator_pages for Insert;

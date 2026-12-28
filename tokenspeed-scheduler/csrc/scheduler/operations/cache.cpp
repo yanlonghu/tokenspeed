@@ -46,11 +46,20 @@ std::optional<fsm::SchedulePrefetchEvent> Scheduler::schedulePrefetch(Request* r
         return {};
     }
 
-    const std::int32_t num_pages_to_fetch = storage.hit_pages;
-    if (static_cast<std::int32_t>(storage.rolling_hashes.size()) < num_pages_to_fetch) {
+    const auto token_pages = request->GetFullPagedTokens(false);
+    const std::int32_t admission_start_page = storage.rolling_hash_start_page;
+    const std::int32_t current_start_page = match.host.DepthInPage();
+    if (admission_start_page < 0 || admission_start_page + static_cast<std::int32_t>(storage.rolling_hashes.size()) >
+                                         static_cast<std::int32_t>(token_pages.size()) ||
+        current_start_page < admission_start_page) {
         return {};
     }
-    const std::int32_t prefetch_start_page = match.host.DepthInPage();
+    const std::int32_t rolling_hash_offset = current_start_page - admission_start_page;
+    const std::int32_t num_pages_to_fetch = storage.hit_pages - rolling_hash_offset;
+    if (num_pages_to_fetch <= config_.prefetch_threshold ||
+        rolling_hash_offset + num_pages_to_fetch > static_cast<std::int32_t>(storage.rolling_hashes.size())) {
+        return {};
+    }
 
     // Lock the matched host node BEFORE eviction so it cannot be evicted.
     auto host_node_ref = std::make_unique<HostNodeRef>(match.host.last_node);
@@ -59,11 +68,11 @@ std::optional<fsm::SchedulePrefetchEvent> Scheduler::schedulePrefetch(Request* r
         return {};
     }
 
-    std::vector<std::string> hashes(storage.rolling_hashes.begin(),
-                                    storage.rolling_hashes.begin() + num_pages_to_fetch);
+    auto hash_begin = storage.rolling_hashes.begin() + rolling_hash_offset;
+    std::vector<std::string> hashes(hash_begin, hash_begin + num_pages_to_fetch);
 
-    return fsm::SchedulePrefetchEvent{num_pages_to_fetch, prefetch_start_page, std::move(hashes), &host_allocator_,
-                                      std::move(host_node_ref)};
+    return fsm::SchedulePrefetchEvent{num_pages_to_fetch, current_start_page, rolling_hash_offset,
+                                      std::move(hashes), &host_allocator_, std::move(host_node_ref)};
 }
 
 PrefetchOperation Scheduler::applyEventAndGenerateOp(Request* request, fsm::SchedulePrefetchEvent event) {

@@ -44,10 +44,12 @@ struct SchedulePrefetchEvent : InvalidTransitionHandler<SchedulePrefetchEvent> {
 
     SchedulePrefetchEvent() = default;
     SchedulePrefetchEvent(std::int32_t num_pages_to_fetch, std::int32_t prefetch_start_page,
-                          std::vector<std::string> rolling_page_hashes, PageAllocator* host_allocator,
+                          std::int32_t rolling_hash_offset, std::vector<std::string> rolling_page_hashes,
+                          PageAllocator* host_allocator,
                           std::unique_ptr<HostNodeRef> host_node_ref)
         : num_pages_to_fetch_{num_pages_to_fetch},
           prefetch_start_page_{prefetch_start_page},
+          rolling_hash_offset_{rolling_hash_offset},
           rolling_page_hashes_{std::move(rolling_page_hashes)},
           host_allocator_{host_allocator},
           host_node_ref_{std::move(host_node_ref)} {}
@@ -59,6 +61,7 @@ struct SchedulePrefetchEvent : InvalidTransitionHandler<SchedulePrefetchEvent> {
 private:
     std::int32_t num_pages_to_fetch_{};
     std::int32_t prefetch_start_page_{};
+    std::int32_t rolling_hash_offset_{};
     PageAllocator* host_allocator_{};
     std::unique_ptr<HostNodeRef> host_node_ref_;
     std::vector<std::string> rolling_page_hashes_;

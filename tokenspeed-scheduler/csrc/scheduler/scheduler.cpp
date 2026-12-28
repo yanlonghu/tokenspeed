@@ -162,6 +162,17 @@ std::vector<std::string> Scheduler::CalcRollingHash(const std::vector<std::int32
         std::vector<std::span<const std::int32_t>>(token_pages.begin() + host_matched, token_pages.end()), prior);
 }
 
+std::int32_t Scheduler::GetHostMatchPageCount(const std::vector<std::int32_t>& input_tokens) {
+    const std::int32_t page_size = config_.page_size;
+    const std::size_t num_pages = input_tokens.size() / page_size;
+    std::vector<std::span<const std::int32_t>> token_pages;
+    token_pages.reserve(num_pages);
+    for (std::size_t i = 0; i < num_pages; ++i) {
+        token_pages.emplace_back(input_tokens.data() + i * page_size, page_size);
+    }
+    return kv_prefix_cache_.Match(token_pages).host.DepthInPage();
+}
+
 void Scheduler::SubmitRequests(const std::vector<RequestSpec>& request_specs) {
     for (const auto& spec : request_specs) {
         auto req = std::make_unique<Request>(spec, config_.page_size, config_.role);

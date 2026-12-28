@@ -31,6 +31,8 @@ struct RequestSpec {
     std::string request_id;
     std::vector<std::int32_t> tokens;
     std::vector<std::string> rolling_hashes;
+    // Number of full token pages matched in host when rolling_hashes was computed.
+    std::int32_t rolling_hash_start_page{0};
     std::int32_t storage_hit_pages{0};
 };
 
@@ -43,6 +45,7 @@ struct PrefillInfo {
 
 struct StorageInfo {
     std::vector<std::string> rolling_hashes;
+    std::int32_t rolling_hash_start_page{0};
     std::int32_t hit_pages{0};
 };
 

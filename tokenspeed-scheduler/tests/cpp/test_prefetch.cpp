@@ -142,6 +142,7 @@ TEST_F(PrefetchTestSuite, PrefetchDone_InsertsSuffixAfterHostMatchedPrefix) {
     spec.request_id = "r2";
     spec.tokens = {1, 2, 3, 4, 5, 6, 7, 8};
     spec.rolling_hashes = {"h34", "h56", "h78"};
+    spec.rolling_hash_start_page = 1;
     spec.storage_hit_pages = 3;
     Submit(spec);
 
@@ -160,6 +161,31 @@ TEST_F(PrefetchTestSuite, PrefetchDone_InsertsSuffixAfterHostMatchedPrefix) {
     EXPECT_EQ(fwd->extend_prefix_lens[0], 8);
     ASSERT_EQ(fwd->input_lengths.size(), 1u);
     EXPECT_EQ(fwd->input_lengths[0], 0);
+}
+
+TEST_F(PrefetchTestSuite, PrefetchSkipsPagesMatchedAfterAdmission) {
+    auto cfg = MakeConfig();
+    cfg.prefetch_threshold = 0;
+    scheduler_ = std::make_unique<Scheduler>(cfg);
+
+    RequestSpec prefix;
+    prefix.request_id = "prefix";
+    prefix.tokens = {1, 2, 3, 4};
+    MaterializeHostPrefix(prefix);
+
+    RequestSpec spec;
+    spec.request_id = "r2";
+    spec.tokens = {1, 2, 3, 4, 5, 6, 7, 8};
+    spec.rolling_hashes = {"h12", "h34", "h56", "h78"};
+    spec.rolling_hash_start_page = 0;
+    spec.storage_hit_pages = 3;
+    Submit(spec);
+
+    auto prefetch_plan = PlanOnce();
+    const auto* pf = GetPrefetch(prefetch_plan);
+    ASSERT_NE(pf, nullptr);
+    ASSERT_EQ(pf->rolling_page_hashes.size(), 1u);
+    EXPECT_EQ(pf->rolling_page_hashes[0], "h56");
 }
 
 TEST_F(PrefetchTestSuite, BackupPinsHostPagesUntilBackUpDone) {
