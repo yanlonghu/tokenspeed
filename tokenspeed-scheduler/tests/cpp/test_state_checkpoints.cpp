@@ -6459,6 +6459,12 @@ TEST_F(StateSingleSlotSuite, LoneRequestOnOneStateBlockPoolFallsBackToColdStartO
         std::vector<std::int32_t> p2 = p1;
         p2.push_back(77);
         Submit(RequestSpec{.request_id = "r2", .admission_id = 2, .tokens = p2, .max_new_tokens = 3});
+        for (std::int64_t i = 0; i < Scheduler::kNoProgressAbortPlans - 1; ++i) {
+            const auto closed =
+                scheduler_->NextExecutionPlan({.allow_prefill = false, .apply_prefill_watermark = true});
+            EXPECT_TRUE(closed.aborts.empty()) << "closed plan " << i << " aborted the request";
+            AckWriteBacks(closed);
+        }
         // The one-token estimate must not authorize a cold 13-token prefill.
         ASSERT_EQ(scheduler_->SoleLocalPrefill(1, false), 2u);
         const auto early = scheduler_->NextExecutionPlan(
@@ -6526,6 +6532,30 @@ TEST_F(StateSingleSlotSuite, LoneRequestOnOneStateBlockPoolFallsBackToColdStartO
         SendFinish("d2");
         PlanOnce();
         EXPECT_EQ(scheduler_->AvailableLcmBlocks(), config_.device_allocator.NumUsableBlocks());
+    }
+}
+
+TEST_F(StateSingleSlotSuite, EarlyColdPromptDoesNotAbortAfterNoProgressStall) {
+    config_ = MakeTightConfig(/*total_pages=*/10, Role::kFused, /*max_batch_size=*/1, /*in_forward=*/true);
+    config_.max_scheduled_tokens = 16;
+    scheduler_ = std::make_unique<Scheduler>(WithHostPackingFromDevice(config_));
+
+    Submit(RequestSpec{.request_id = "r1", .admission_id = 1, .tokens = MakeTokens(13), .max_new_tokens = 3});
+    ASSERT_EQ(scheduler_->SoleLocalPrefill(13, true), 1u);
+    for (std::int64_t i = 0; i < Scheduler::kNoProgressAbortPlans - 1; ++i) {
+        const auto closed = scheduler_->NextExecutionPlan({.allow_prefill = false, .apply_prefill_watermark = true});
+        EXPECT_TRUE(closed.aborts.empty()) << "closed plan " << i << " aborted the request";
+        AckWriteBacks(closed);
+    }
+
+    const auto early =
+        scheduler_->NextExecutionPlan({.allow_prefill = true, .apply_prefill_watermark = true, .max_early_tokens = 13});
+    EXPECT_TRUE(early.aborts.empty());
+    AckWriteBacks(early);
+    if (FindForwardBatch(early) == nullptr) {
+        const auto regular = PlanOnce();
+        EXPECT_TRUE(regular.aborts.empty());
+        ASSERT_NE(FindForwardBatch(regular), nullptr);
     }
 }
 

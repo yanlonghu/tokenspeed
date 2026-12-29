@@ -328,6 +328,39 @@ mod tests {
     }
 
     #[test]
+    fn age_zero_carried_any_records_only_an_empty_release_point() {
+        let policy = Policy {
+            gate: PrefillDelay {
+                attempt_interval: 7,
+                any_interval: 8,
+                single_round: false,
+            },
+            ..POLICY
+        };
+        let demand = [LANDING.to_vec(), DECODING.to_vec()];
+        let prefill_without_demand = [vec![32, 1, 1, 0, 0, 0, 0], DECODING.to_vec()];
+
+        let mut empty = Window::new(1);
+        empty.advance(policy, 6, 7, &demand, ID, false);
+        assert!(empty.early);
+        empty.advance(policy, 7, 0, &prefill_without_demand, None, false);
+        assert_eq!(empty.until_any, Some(0));
+        assert_eq!(empty.empty_any_age, Some(0));
+        empty.advance(policy, 0, 1, &demand, ID, false);
+        assert!(empty.early);
+
+        let mut carried_demand = Window::new(1);
+        carried_demand.advance(policy, 6, 7, &demand, ID, false);
+        let prefill_with_demand = [vec![32, 1, 1, 0, 1, 0, 0], DECODING.to_vec()];
+        carried_demand.advance(policy, 7, 0, &prefill_with_demand, None, false);
+        assert_eq!(carried_demand.until_any, Some(0));
+        assert_eq!(carried_demand.empty_any_age, None);
+        assert!(carried_demand.due(&[true]));
+        carried_demand.advance(policy, 0, 1, &demand, ID, false);
+        assert!(!carried_demand.early);
+    }
+
+    #[test]
     fn single_round_does_not_admit_immediately_before_any() {
         for single_round in [true, false] {
             let policy = Policy {

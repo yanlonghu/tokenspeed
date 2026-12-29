@@ -185,7 +185,8 @@ def test_short_prefill_rejects_ineffective_settings(minimum, window, dp, gate, m
 
 def test_short_prefill_requires_a_dp_coordination_group_or_kvstore_backend():
     with pytest.raises(
-        ValueError, match="forward coordination or --kvstore-storage-backend"
+        ValueError,
+        match="TP, EP, or pipeline group spanning multiple ranks, or --kvstore-storage-backend",
     ):
         ServerArgs(
             model="x",

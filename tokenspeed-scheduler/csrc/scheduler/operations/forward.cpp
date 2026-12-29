@@ -657,7 +657,7 @@ std::optional<AdmissionResult> Scheduler::admitStep(ExecutionPlan& plan, Admissi
 std::optional<Scheduler::ColdFirstChunkOutcome> Scheduler::tryAdmitLoneFirstChunkWithoutPrefixHit(
     ExecutionPlan& plan, Request& request, fsm::PrefillSource source, std::vector<BlockTable>& tables,
     std::int32_t unyielded_budget, std::int32_t decode_input_tokens, std::int64_t kv_token_limit,
-    std::int32_t yield_tokens, std::int32_t headroom, std::int32_t state_checkpoint) {
+    std::int32_t yield_tokens, std::int32_t headroom, std::int32_t state_checkpoint, std::int32_t max_early_tokens) {
     const std::int32_t prompt_tokens = request.PrefillSize();
     const std::int32_t landing_end = source == fsm::PrefillSource::kRemote ? prompt_tokens : 0;
     std::int32_t cold_tokens = landing_end;
@@ -669,6 +669,12 @@ std::optional<Scheduler::ColdFirstChunkOutcome> Scheduler::tryAdmitLoneFirstChun
                                          /*junction_tokens=*/0);
     }
     if (cold_tokens == 0) {
+        return std::nullopt;
+    }
+    // A supplemental vote may only take a cold fallback when the first
+    // forward covers the entire prompt. Check before admission so a partial
+    // cold chunk does not reserve pages and then need to be rolled back.
+    if (max_early_tokens > 0 && cold_tokens != prompt_tokens) {
         return std::nullopt;
     }
     CheckpointMaterializationPlan cold_plan = PlanCheckpointMaterialization(
@@ -811,7 +817,8 @@ Scheduler::FirstChunkOutcome Scheduler::schedulePrefillFirstChunk(ExecutionPlan&
     // An early vote is useful only when this admission can finish the prompt
     // in the same forward. A token bound alone still permits a partial first
     // chunk after replay, a junction cut or checkpoint materialization.
-    must_complete = must_complete || max_early_tokens > 0;
+    const bool early_vote = max_early_tokens > 0;
+    const bool require_complete = must_complete || early_vote;
     // The ready lease and the vote are estimates. A displaced tail, lost
     // checkpoint or evicted base can enlarge the actual suffix before admission.
     if (max_early_tokens > 0 && unscheduled > max_early_tokens) return FirstChunkOutcome{};
@@ -874,7 +881,7 @@ Scheduler::FirstChunkOutcome Scheduler::schedulePrefillFirstChunk(ExecutionPlan&
     };
     // A carried prompt runs whole or waits: one this budget or its shaping
     // would leave incomplete is not admitted, and that is no capacity failure.
-    if (must_complete && tokens_this_round != unscheduled) {
+    if (require_complete && tokens_this_round != unscheduled) {
         return FirstChunkOutcome{};
     }
     // Accounting only, read before Admit takes the probe: what a Host suffix
@@ -959,7 +966,7 @@ Scheduler::FirstChunkOutcome Scheduler::schedulePrefillFirstChunk(ExecutionPlan&
             if (max_early_tokens > 0 && request->PrefillSize() > max_early_tokens) return FirstChunkOutcome{};
             if (std::optional<ColdFirstChunkOutcome> cold = tryAdmitLoneFirstChunkWithoutPrefixHit(
                     plan, *request, source, tables, unyielded_budget, decode_input_tokens, kv_token_limit, yield_tokens,
-                    headroom, state_checkpoint)) {
+                    headroom, state_checkpoint, max_early_tokens)) {
                 if (auto* cold_admission = std::get_if<ColdFirstChunkAdmission>(&*cold)) {
                     cold_start_fallback = true;
                     admission = std::move(cold_admission->admission);
@@ -981,6 +988,10 @@ Scheduler::FirstChunkOutcome Scheduler::schedulePrefillFirstChunk(ExecutionPlan&
         }
     }
     if (!admission) {
+        // An early vote is advisory. A capacity miss here must wait for the
+        // next ordinary window instead of becoming the scheduler's blocked
+        // resident and eventually being aborted by the no-progress watchdog.
+        if (early_vote && !must_complete) return FirstChunkOutcome{};
         feedback.admission_failed = true;
         feedback.last_shortfall = last_shortfall;
         return FirstChunkOutcome{};

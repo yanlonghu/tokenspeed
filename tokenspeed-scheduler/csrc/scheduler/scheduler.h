@@ -611,7 +611,7 @@ private:
     std::optional<ColdFirstChunkOutcome> tryAdmitLoneFirstChunkWithoutPrefixHit(
         ExecutionPlan& plan, Request& request, fsm::PrefillSource source, std::vector<BlockTable>& tables,
         std::int32_t unyielded_budget, std::int32_t decode_input_tokens, std::int64_t kv_token_limit,
-        std::int32_t yield_tokens, std::int32_t headroom, std::int32_t state_checkpoint);
+        std::int32_t yield_tokens, std::int32_t headroom, std::int32_t state_checkpoint, std::int32_t max_early_tokens);
     // - Intermediate chunk whose junction/checkpoint rotation cannot fit
     //   degrades to in-place evolution (kRelease, kChunk), skipping State
     //   publication at that boundary.
